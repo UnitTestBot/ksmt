@@ -8,6 +8,22 @@ To make our distribution portable we statically link Bitwuzla against `libgmp`.
 
 Jni bindings `bitwuzla_jni` are built without any tricks.
 
+### Linux x64 library from the Bitwuzla fork
+
+`libbitwuzla.so` in `bitwuzla-linux64-1.0.zip` is the release `1.0-ksmt.1` of the fork https://github.com/metametamoon/bitwuzla, built from its branch `c-api-1.0`.
+That branch starts at Bitwuzla commit `1230d80a5275ddf525da9c218c2bcd29c3130e49`, the commit of the original binary, and adds fixes for lambdas reached through array updates in beta reduction and model generation, with tests.
+The fork's `contrib/ksmt/build-linux64.sh` builds the library in Docker, with GMP, libstdc++ and libgcc linked statically, and its release workflow attaches the library to the tag's GitHub release.
+
+`fetch-linux64.sh` downloads the library of a release, checks its sha256 and that it defines every `bzla_*` and `bitwuzla_*` symbol the unchanged `libbitwuzla_jni.so` imports, and repacks the zip.
+
+```shell
+./fetch-linux64.sh 1.0-ksmt.1
+```
+
+`libbitwuzla_jni.so` in the zip is still the original binary.
+The library of `1.0-ksmt.1` has sha256 `51d57475e5e19286496f48da6f62acb59d164c26c373c6b30707461532fdce49`.
+It also lists `ld-linux-x86-64.so.2` as a dependency and needs glibc 2.33 or newer, because the build image is Ubuntu 22.04; the 2023 binary needed glibc 2.14.
+
 ### Building on windows
 To produce Windows builds we use MSYS2 environment prepared as described [here](https://github.com/aytey/bitwuzla/blob/refreshed_windows_instructions/docs/building_on_windows.rst).
 Also, it is important to link statically with `libwinpthread`.
