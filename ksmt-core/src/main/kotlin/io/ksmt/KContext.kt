@@ -293,6 +293,7 @@ import io.ksmt.expr.KUnaryMinusArithExpr
 import io.ksmt.expr.KUninterpretedSortValue
 import io.ksmt.expr.KUniversalQuantifier
 import io.ksmt.expr.KXorExpr
+import io.ksmt.expr.printer.ExpressionPrintOverride
 import io.ksmt.expr.printer.PrinterParams
 import io.ksmt.expr.rewrite.simplify.simplifyAnd
 import io.ksmt.expr.rewrite.simplify.simplifyArithAdd
@@ -459,6 +460,8 @@ open class KContext(
     val simplificationMode: SimplificationMode = SIMPLIFY,
     val printerParams: PrinterParams = PrinterParams()
 ) : AutoCloseable {
+
+    open val expressionPrintOverride: ExpressionPrintOverride? = null
 
     /**
      * Allow or disallow concurrent execution of

@@ -12,4 +12,16 @@ interface ExpressionPrinter {
      * Append an expression.
      * */
     fun append(expr: KExpr<*>)
+
+    fun append(obj: PrintableObject) {
+        obj.print(this)
+    }
+}
+
+interface PrintableObject {
+    fun print(printer: ExpressionPrinter)
+}
+
+interface ExpressionPrintOverride {
+    fun tryPrint(expr: KExpr<*>, printer: ExpressionPrinter): Boolean
 }

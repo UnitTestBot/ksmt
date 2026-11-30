@@ -9,38 +9,62 @@ import io.ksmt.expr.KExpr
  * */
 class ExpressionPrinterWithLetBindings(private val minBindingLength: Int = DEFAULT_MIN_BINDING_LENGTH) {
     fun print(expr: KExpr<*>, out: StringBuilder) {
-        val printers = hashMapOf<KExpr<*>, SingleExpressionPrinter>()
-        val hasMultipleOccurrences = hashSetOf<KExpr<*>>()
+        val printOverride = expr.ctx.expressionPrintOverride
+        val printers = hashMapOf<Any, SingleExpressionPrinter>()
+        val hasMultipleOccurrences = hashSetOf<Any>()
 
-        val exprStack = arrayListOf(expr)
-        while (exprStack.isNotEmpty()) {
-            val e = exprStack.removeLast()
+        val nodeStack = arrayListOf<Any>(expr)
+        while (nodeStack.isNotEmpty()) {
+            val node = nodeStack.removeLast()
 
-            if (e in printers) {
-                hasMultipleOccurrences.add(e)
+            if (node in printers) {
+                hasMultipleOccurrences.add(node)
                 continue
             }
 
-            val printer = SingleExpressionPrinter(e).also { e.print(it) }
-            printers[e] = printer
-            exprStack.addAll(printer.dependency)
+            val printer = SingleExpressionPrinter(node)
+            when (node) {
+                is KExpr<*> -> if (printOverride?.tryPrint(node, printer) != true) node.print(printer)
+                is PrintableObject -> node.print(printer)
+            }
+            printers[node] = printer
+            nodeStack.addAll(printer.dependency)
         }
 
-        val resolvedExpressionPrinters = hashMapOf<KExpr<*>, SingleExpressionPrinter>()
+        val resolvedExpressionPrinters = hashMapOf<Any, SingleExpressionPrinter>()
         val letBindings = arrayListOf<Pair<String, SingleExpressionPrinter>>()
+        val textBindings = hashMapOf<String, SingleExpressionPrinter>()
+
+        fun bind(printer: SingleExpressionPrinter): SingleExpressionPrinter {
+            val bindingName = "e!${letBindings.size + 1}"
+            letBindings += bindingName to printer
+            return SingleExpressionPrinter(printer.node).apply {
+                append(bindingName)
+                resolveDependencies(resolvedExpressionPrinters, minBindingLength)
+            }
+        }
+
         for (printer in orderDependenciesFirst(expr, printers)) {
-            printer.resolveDependencies(resolvedExpressionPrinters, minBindingLength)
-            val e = printer.expr
-            val isConstant = e is KApp<*, *> && e.args.isEmpty()
-            if (e in hasMultipleOccurrences && !isConstant && printer.length >= minBindingLength) {
-                val bindingName = "e!${letBindings.size + 1}"
-                letBindings += bindingName to printer
-                resolvedExpressionPrinters[e] = SingleExpressionPrinter(e).apply {
-                    append(bindingName)
-                    resolveDependencies(resolvedExpressionPrinters, minBindingLength)
+            val node = printer.node
+            val isConstant = node is KApp<*, *> && node.args.isEmpty()
+            if (!isConstant) {
+                for (text in printer.textPartsNotShorterThan(minBindingLength)) {
+                    textBindings.getOrPut(text) {
+                        bind(SingleExpressionPrinter(node).apply {
+                            append(text)
+                            resolveDependencies(resolvedExpressionPrinters, minBindingLength)
+                        })
+                    }
                 }
+                printer.replaceTextParts(textBindings)
+            }
+            printer.resolveDependencies(resolvedExpressionPrinters, minBindingLength)
+            val isLongSharedExpression =
+                node in hasMultipleOccurrences && !isConstant && printer.length >= minBindingLength
+            if (node is PrintableObject || isLongSharedExpression) {
+                resolvedExpressionPrinters[node] = bind(printer)
             } else {
-                resolvedExpressionPrinters[e] = printer
+                resolvedExpressionPrinters[node] = printer
             }
         }
 
@@ -50,20 +74,20 @@ class ExpressionPrinterWithLetBindings(private val minBindingLength: Int = DEFAU
 
     private fun orderDependenciesFirst(
         root: KExpr<*>,
-        printers: Map<KExpr<*>, SingleExpressionPrinter>
+        printers: Map<Any, SingleExpressionPrinter>
     ): List<SingleExpressionPrinter> {
         val ordered = arrayListOf<SingleExpressionPrinter>()
-        val visited = hashSetOf<KExpr<*>>()
-        val stack = arrayListOf(root to false)
+        val visited = hashSetOf<Any>()
+        val stack = arrayListOf<Pair<Any, Boolean>>(root to false)
         while (stack.isNotEmpty()) {
-            val (e, dependenciesDone) = stack.removeLast()
-            val printer = printers.getValue(e)
+            val (node, dependenciesDone) = stack.removeLast()
+            val printer = printers.getValue(node)
             if (dependenciesDone) {
                 ordered += printer
                 continue
             }
-            if (!visited.add(e)) continue
-            stack += e to true
+            if (!visited.add(node)) continue
+            stack += node to true
             printer.dependency.asReversed().forEach { if (it !in visited) stack += it to false }
         }
         return ordered
@@ -93,17 +117,17 @@ class ExpressionPrinterWithLetBindings(private val minBindingLength: Int = DEFAU
         }
     }
 
-    private class SingleExpressionPrinter(val expr: KExpr<*>) : ExpressionPrinter {
+    private class SingleExpressionPrinter(val node: Any) : ExpressionPrinter {
         /**
-         * Actual type: String | KExpr<*>
+         * Actual type: String | KExpr<*> | PrintableObject
          * Type after dependency resolution: String | SingleExpressionPrinter
          * */
         private val parts = arrayListOf<Any>()
         var hasDependency = false
             private set
 
-        val dependency: List<KExpr<*>>
-            get() = if (hasDependency) parts.filterIsInstance<KExpr<*>>() else emptyList()
+        val dependency: List<Any>
+            get() = if (hasDependency) parts.filter { it is KExpr<*> || it is PrintableObject } else emptyList()
 
         override fun append(str: String) {
             parts.add(str)
@@ -114,16 +138,31 @@ class ExpressionPrinterWithLetBindings(private val minBindingLength: Int = DEFAU
             hasDependency = true
         }
 
+        override fun append(obj: PrintableObject) {
+            parts.add(obj)
+            hasDependency = true
+        }
+
         var length = 0
             private set
 
-        fun resolveDependencies(printedExpressions: Map<KExpr<*>, SingleExpressionPrinter>, lengthCap: Int) {
+        fun textPartsNotShorterThan(minLength: Int): List<String> =
+            parts.filterIsInstance<String>().filter { it.length >= minLength }
+
+        fun replaceTextParts(replacements: Map<String, SingleExpressionPrinter>) {
+            for (i in parts.indices) {
+                val part = parts[i]
+                if (part is String) replacements[part]?.let { parts[i] = it }
+            }
+        }
+
+        fun resolveDependencies(printedExpressions: Map<Any, SingleExpressionPrinter>, lengthCap: Int) {
             if (hasDependency) {
                 val currentParts = parts.toList()
                 parts.clear()
 
                 for (part in currentParts) {
-                    if (part !is KExpr<*>) {
+                    if (part !is KExpr<*> && part !is PrintableObject) {
                         parts.add(part)
                         continue
                     }
